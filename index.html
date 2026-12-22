@@ -152,12 +152,66 @@ function Gastos({ gastos, recarregar, reais, tabela = "gastos", prestacao = fals
   );
 }
 
+function Mural({ avisos, recarregar }) {
+  const [titulo, setTitulo] = React.useState("");
+  const [texto, setTexto] = React.useState("");
+
+  async function publicar() {
+    if (!isAdmin) return;
+    if (!titulo.trim() || !texto.trim()) {
+      alert("Preencha o título e o texto do aviso.");
+      return;
+    }
+    const { error } = await supabase.from("avisos")
+      .insert({ titulo: titulo.trim(), texto: texto.trim() });
+    if (error) {
+      alert("Não foi possível publicar: " + error.message);
+      return;
+    }
+    setTitulo("");
+    setTexto("");
+    recarregar();
+  }
+
+  async function apagar(id) {
+    if (!isAdmin || !confirm("Deseja apagar este aviso?")) return;
+    const { error } = await supabase.from("avisos").delete().eq("id", id);
+    if (error) alert("Não foi possível apagar: " + error.message);
+    recarregar();
+  }
+
+  return (
+    <div className="space-y-3">
+      {isAdmin && (
+        <div className="panel p-3 flex flex-col gap-2">
+          <input className="px-3 py-2" placeholder="Título (ex.: Cardápio do dia 24)"
+            value={titulo} onChange={e => setTitulo(e.target.value)} />
+          <textarea className="border rounded px-3 py-2" rows="5" placeholder="Texto do aviso"
+            value={texto} onChange={e => setTexto(e.target.value)} />
+          <button onClick={publicar} className="bg-green-600 text-white py-2">📌 Publicar aviso</button>
+        </div>
+      )}
+      {avisos.map(a => (
+        <article key={a.id} className="panel p-4">
+          <div className="flex justify-between gap-2">
+            <h2 className="text-lg font-bold">{a.titulo}</h2>
+            {isAdmin && <button onClick={() => apagar(a.id)} className="text-red-600">🗑️</button>}
+          </div>
+          <p className="whitespace-pre-line mt-1">{a.texto}</p>
+        </article>
+      ))}
+      {!avisos.length && <p className="text-center text-gray-600">Nenhum aviso por enquanto.</p>}
+    </div>
+  );
+}
+
 function App() {
   const [participantes, setParticipantes] = React.useState([]);
   const [novoNome, setNovoNome] = React.useState("");
   const [mesesSalvos, setMesesSalvos] = React.useState(meses.slice(1)); // padrão: fev a dez
   const [gastos, setGastos] = React.useState([]);
   const [prestacoes, setPrestacoes] = React.useState([]);
+  const [avisos, setAvisos] = React.useState([]);
   const [tela, setTela] = React.useState(window.location.hash);
   const [editandoMeses, setEditandoMeses] = React.useState(false);
 
@@ -170,6 +224,7 @@ function App() {
     carregarMeses();
     carregarGastos();
     carregarPrestacoes();
+    carregarAvisos();
     const aoMudar = () => setTela(window.location.hash);
     window.addEventListener("hashchange", aoMudar);
     return () => window.removeEventListener("hashchange", aoMudar);
@@ -178,6 +233,12 @@ function App() {
   async function carregarPrestacoes() {
     const { data, error } = await supabase.from("prestacoes").select("*").order("id");
     if (!error) setPrestacoes(data);
+  }
+
+  async function carregarAvisos() {
+    const { data, error } = await supabase.from("avisos")
+      .select("*").order("id", { ascending: false });
+    if (!error) setAvisos(data);
   }
 
   async function carregarGastos() {
@@ -278,6 +339,7 @@ function App() {
   const naTelaContas = tela === "#contas";
   const totalComprovado = prestacoes.reduce((t, g) => t + Number(g.valor), 0);
   // arredonda em centavos para não sobrar -0,00
+  const naTelaMural = tela === "#mural";
   const faltaComprovar = Math.round((totalGastos - totalComprovado) * 100) / 100;
 
   return (
@@ -313,15 +375,15 @@ function App() {
       )}
 
       <div className="tabs-wrap"><nav className="tabs">
-        {[["#", "Arrecadação", !naTelaGastos && !naTelaContas], ["#gastos", "Gastos", naTelaGastos], ["#contas", "Prestação de contas", naTelaContas]].map(([link, nome, ativa]) => (
-          <a key={nome} href={link}
+        {[["#", "Arrecadação", !naTelaGastos && !naTelaContas && !naTelaMural], ["#gastos", "Gastos", naTelaGastos], ["#contas", "Prestação de contas", naTelaContas], ["#mural", `Mural (${avisos.length})`, naTelaMural]].map(([link, nome, ativa]) => (
+          <a key={link} href={link}
             className={ativa ? "on" : ""}>
             {nome}
           </a>
         ))}
       </nav></div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+      {!naTelaMural && <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
         {(naTelaContas
           ? [["Total de gastos", totalGastos], ["Total comprovado", totalComprovado], ["Falta comprovar", faltaComprovar]]
           : naTelaGastos
@@ -333,9 +395,11 @@ function App() {
             <div className={v < 0 ? "stat-value neg" : "stat-value"}>{reais(v)}</div>
           </div>
         ))}
-      </div>
+      </div>}
 
-      {naTelaContas ? (
+      {naTelaMural ? (
+        <Mural avisos={avisos} recarregar={carregarAvisos} />
+      ) : naTelaContas ? (
         <Gastos key="contas" tabela="prestacoes" prestacao gastos={prestacoes}
           recarregar={carregarPrestacoes} reais={reais} />
       ) : naTelaGastos ? (
