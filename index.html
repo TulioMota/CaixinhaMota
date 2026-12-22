@@ -41,7 +41,7 @@ function lerValor(texto) {
   return Number(t);
 }
 
-function Gastos({ gastos, recarregar, reais }) {
+function Gastos({ gastos, recarregar, reais, tabela = "gastos", prestacao = false }) {
   const [descricao, setDescricao] = React.useState("");
   const [valor, setValor] = React.useState("");
   const [arquivo, setArquivo] = React.useState(null);
@@ -56,6 +56,10 @@ function Gastos({ gastos, recarregar, reais }) {
       alert("Informe a descrição e um valor maior que zero.");
       return;
     }
+    if (prestacao && !arquivo) {
+      alert("Anexe o comprovante do repasse.");
+      return;
+    }
     setSalvando(true);
     let caminho = null;
     if (arquivo) {
@@ -67,12 +71,12 @@ function Gastos({ gastos, recarregar, reais }) {
         return;
       }
     }
-    const { error } = await supabase.from("gastos")
+    const { error } = await supabase.from(tabela)
       .insert({ descricao: descricao.trim(), valor: numero, comprovante: caminho });
     setSalvando(false);
     if (error) {
       if (caminho) await bucket.remove([caminho]);
-      alert("Não foi possível salvar o gasto: " + error.message);
+      alert("Não foi possível salvar: " + error.message);
       return;
     }
     setDescricao("");
@@ -83,8 +87,8 @@ function Gastos({ gastos, recarregar, reais }) {
   }
 
   async function removerGasto(g) {
-    if (!isAdmin || !confirm("Deseja remover este gasto?")) return;
-    const { error } = await supabase.from("gastos").delete().eq("id", g.id);
+    if (!isAdmin || !confirm("Deseja remover este lançamento?")) return;
+    const { error } = await supabase.from(tabela).delete().eq("id", g.id);
     if (error) {
       alert("Não foi possível remover: " + error.message);
       return;
@@ -105,7 +109,7 @@ function Gastos({ gastos, recarregar, reais }) {
             className="py-2" onChange={e => setArquivo(e.target.files[0] || null)} />
           <button onClick={adicionarGasto} disabled={salvando}
             className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700">
-            {salvando ? "Salvando..." : "➕ Adicionar gasto"}
+            {salvando ? "Salvando..." : prestacao ? "➕ Adicionar comprovante" : "➕ Adicionar gasto"}
           </button>
         </div>
       )}
@@ -139,7 +143,7 @@ function Gastos({ gastos, recarregar, reais }) {
               </tr>
             ))}
             {!gastos.length && (
-              <tr><td colSpan="4" className="p-4 text-center text-gray-600">Nenhum gasto registrado.</td></tr>
+              <tr><td colSpan="4" className="p-4 text-center text-gray-600">{prestacao ? "Nenhum comprovante anexado." : "Nenhum gasto registrado."}</td></tr>
             )}
           </tbody>
         </table>
@@ -153,6 +157,7 @@ function App() {
   const [novoNome, setNovoNome] = React.useState("");
   const [mesesSalvos, setMesesSalvos] = React.useState(meses.slice(1)); // padrão: fev a dez
   const [gastos, setGastos] = React.useState([]);
+  const [prestacoes, setPrestacoes] = React.useState([]);
   const [tela, setTela] = React.useState(window.location.hash);
   const [editandoMeses, setEditandoMeses] = React.useState(false);
 
@@ -164,10 +169,16 @@ function App() {
     carregar();
     carregarMeses();
     carregarGastos();
+    carregarPrestacoes();
     const aoMudar = () => setTela(window.location.hash);
     window.addEventListener("hashchange", aoMudar);
     return () => window.removeEventListener("hashchange", aoMudar);
   }, []);
+
+  async function carregarPrestacoes() {
+    const { data, error } = await supabase.from("prestacoes").select("*").order("id");
+    if (!error) setPrestacoes(data);
+  }
 
   async function carregarGastos() {
     const { data, error } = await supabase.from("gastos").select("*").order("id");
@@ -264,6 +275,10 @@ function App() {
   const totalGastos = gastos.reduce((t, g) => t + Number(g.valor), 0);
   const totalRestante = totalGeral - totalGastos;
   const naTelaGastos = tela === "#gastos";
+  const naTelaContas = tela === "#contas";
+  const totalComprovado = prestacoes.reduce((t, g) => t + Number(g.valor), 0);
+  // arredonda em centavos para não sobrar -0,00
+  const faltaComprovar = Math.round((totalGastos - totalComprovado) * 100) / 100;
 
   return (
     <div className="max-w-7xl mx-auto p-4">
@@ -298,7 +313,7 @@ function App() {
       )}
 
       <div className="tabs-wrap"><nav className="tabs">
-        {[["#", "Arrecadação", !naTelaGastos], ["#gastos", "Gastos", naTelaGastos]].map(([link, nome, ativa]) => (
+        {[["#", "Arrecadação", !naTelaGastos && !naTelaContas], ["#gastos", "Gastos", naTelaGastos], ["#contas", "Prestação de contas", naTelaContas]].map(([link, nome, ativa]) => (
           <a key={nome} href={link}
             className={ativa ? "on" : ""}>
             {nome}
@@ -307,7 +322,9 @@ function App() {
       </nav></div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
-        {(naTelaGastos
+        {(naTelaContas
+          ? [["Total de gastos", totalGastos], ["Total comprovado", totalComprovado], ["Falta comprovar", faltaComprovar]]
+          : naTelaGastos
           ? [["Total arrecadado", totalGeral], ["Total de gastos", totalGastos], ["Total restante", totalRestante]]
           : [["Total esperado", totalEsperado], ["Total arrecadado", totalGeral], ["Total restante", totalRestante]]
         ).map(([nome, v]) => (
@@ -318,8 +335,11 @@ function App() {
         ))}
       </div>
 
-      {naTelaGastos ? (
-        <Gastos gastos={gastos} recarregar={carregarGastos} reais={reais} />
+      {naTelaContas ? (
+        <Gastos key="contas" tabela="prestacoes" prestacao gastos={prestacoes}
+          recarregar={carregarPrestacoes} reais={reais} />
+      ) : naTelaGastos ? (
+        <Gastos key="gastos" gastos={gastos} recarregar={carregarGastos} reais={reais} />
       ) : (
       <React.Fragment>
       <p className="text-center text-gray-600 mb-4">
