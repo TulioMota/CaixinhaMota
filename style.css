@@ -35,3 +35,5 @@ h1,.stat-value{font-family:'Bricolage Grotesque',system-ui,sans-serif;font-varia
 #root button{border-radius:9px;font-weight:600}
 #root button.bg-green-600,#root button.bg-gray-700{background:var(--pine)}
 #root :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+#root .tabs{flex-wrap:wrap;justify-content:center}
+#root textarea{border-color:var(--line);border-radius:8px}
