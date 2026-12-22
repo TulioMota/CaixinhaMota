@@ -37,6 +37,8 @@ const meses = [
 function App() {
   const [participantes, setParticipantes] = React.useState([]);
   const [novoNome, setNovoNome] = React.useState("");
+  const [mesesSalvos, setMesesSalvos] = React.useState(meses.slice(1)); // padrão: fev a dez
+  const [editandoMeses, setEditandoMeses] = React.useState(false);
 
   const hoje = new Date();
   const mesAtual = hoje.getMonth();
@@ -44,7 +46,28 @@ function App() {
 
   React.useEffect(() => {
     carregar();
+    carregarMeses();
   }, []);
+
+  async function carregarMeses() {
+    const { data } = await supabase.from("configuracao")
+      .select("meses").eq("id", 1).maybeSingle();
+    if (data) setMesesSalvos(data.meses);
+  }
+
+  async function alternarMes(mes) {
+    if (!isAdmin) return;
+    const novos = meses.filter(m =>
+      m === mes ? !mesesSalvos.includes(m) : mesesSalvos.includes(m)
+    );
+    const { data, error } = await supabase.from("configuracao")
+      .update({ meses: novos }).eq("id", 1).select();
+    if (error || !data.length) {
+      alert("Não foi possível salvar os meses. Confira a tabela configuracao no Supabase.");
+      return;
+    }
+    setMesesSalvos(novos);
+  }
 
   async function carregar() {
     const { data } = await supabase.from("participantes").select("*");
@@ -92,8 +115,8 @@ function App() {
   }
 
   function totalPessoa(p) {
-    return Object.values(p.pagamentos)
-      .filter(Boolean).length * valorMensal(p.dias);
+    return mesesSalvos
+      .filter(m => p.pagamentos[m]).length * valorMensal(p.dias);
   }
 
   function estaAtrasado(indexMes, pago) {
@@ -106,6 +129,12 @@ function App() {
   const totalGeral = participantes.reduce(
     (t, p) => t + totalPessoa(p), 0
   );
+
+  const totalEsperado = participantes.reduce(
+    (t, p) => t + valorMensal(p.dias) * mesesSalvos.length, 0
+  );
+
+  const reais = v => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
   return (
     <div className="max-w-7xl mx-auto p-4">
@@ -144,6 +173,42 @@ function App() {
       </p>
 
       {isAdmin && (
+        <div className="mb-4">
+          <button
+            onClick={() => setEditandoMeses(!editandoMeses)}
+            className="bg-gray-700 text-white px-4 py-2 rounded hover:bg-gray-800"
+          >
+            📅 Definir meses
+          </button>
+          {editandoMeses && (
+            <div className="flex flex-wrap gap-3 bg-white rounded shadow p-3 mt-2">
+              {meses.map(m => (
+                <label key={m} className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={mesesSalvos.includes(m)}
+                    onChange={() => alternarMes(m)}
+                  />
+                  {m}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+        <div className="bg-white rounded shadow p-4 text-center">
+          <div className="text-gray-600">Total esperado</div>
+          <div className="text-2xl font-bold text-red-700">{reais(totalEsperado)}</div>
+        </div>
+        <div className="bg-white rounded shadow p-4 text-center">
+          <div className="text-gray-600">Total arrecadado</div>
+          <div className="text-2xl font-bold text-green-700">{reais(totalGeral)}</div>
+        </div>
+      </div>
+
+      {isAdmin && (
         <div className="flex gap-2 mb-4">
           <input
             className="border px-3 py-2 flex-1 rounded"
@@ -167,7 +232,7 @@ function App() {
               <th className="p-2 text-left">Nome</th>
               <th>Dias</th>
               <th>Valor</th>
-              {meses.map(m => <th key={m}>{m}</th>)}
+              {mesesSalvos.map(m => <th key={m}>{m}</th>)}
               <th>Total</th>
               {isAdmin && <th></th>}
             </tr>
@@ -206,7 +271,8 @@ function App() {
                   R$ {valorMensal(p.dias)}
                 </td>
 
-                {meses.map((m, idxMes) => {
+                {mesesSalvos.map(m => {
+                  const idxMes = meses.indexOf(m);
                   const pago = p.pagamentos[m];
                   const atrasado = estaAtrasado(idxMes, pago);
 
@@ -253,8 +319,8 @@ function App() {
 
           <tfoot className="bg-green-700 text-white font-bold">
             <tr>
-              <td colSpan={meses.length + (isAdmin ? 4 : 3)} className="p-2 text-right">
-                TOTAL GERAL:
+              <td colSpan={mesesSalvos.length + (isAdmin ? 4 : 3)} className="p-2 text-right">
+                TOTAL ARRECADADO:
               </td>
               <td className="text-center text-lg">
                 R$ {totalGeral}
