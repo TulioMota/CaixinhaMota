@@ -34,10 +34,125 @@ const meses = [
   "Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"
 ];
 
+function lerValor(texto) {
+  let t = texto.replace(/[R$\s]/g, "");
+  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+  return Number(t);
+}
+
+function Gastos({ gastos, recarregar, reais }) {
+  const [descricao, setDescricao] = React.useState("");
+  const [valor, setValor] = React.useState("");
+  const [arquivo, setArquivo] = React.useState(null);
+  const [salvando, setSalvando] = React.useState(false);
+  const campoArquivo = React.useRef(null);
+  const bucket = supabase.storage.from("comprovantes");
+
+  async function adicionarGasto() {
+    if (!isAdmin || salvando) return;
+    const numero = lerValor(valor);
+    if (!descricao.trim() || !(numero > 0)) {
+      alert("Informe a descrição e um valor maior que zero.");
+      return;
+    }
+    setSalvando(true);
+    let caminho = null;
+    if (arquivo) {
+      caminho = Date.now() + "." + arquivo.name.split(".").pop().toLowerCase();
+      const { error } = await bucket.upload(caminho, arquivo);
+      if (error) {
+        setSalvando(false);
+        alert("Não foi possível enviar o comprovante: " + error.message);
+        return;
+      }
+    }
+    const { error } = await supabase.from("gastos")
+      .insert({ descricao: descricao.trim(), valor: numero, comprovante: caminho });
+    setSalvando(false);
+    if (error) {
+      if (caminho) await bucket.remove([caminho]);
+      alert("Não foi possível salvar o gasto: " + error.message);
+      return;
+    }
+    setDescricao("");
+    setValor("");
+    setArquivo(null);
+    campoArquivo.current.value = "";
+    recarregar();
+  }
+
+  async function removerGasto(g) {
+    if (!isAdmin || !confirm("Deseja remover este gasto?")) return;
+    const { error } = await supabase.from("gastos").delete().eq("id", g.id);
+    if (error) {
+      alert("Não foi possível remover: " + error.message);
+      return;
+    }
+    if (g.comprovante) await bucket.remove([g.comprovante]);
+    recarregar();
+  }
+
+  return (
+    <div>
+      {isAdmin && (
+        <div className="flex flex-col sm:flex-row gap-2 mb-4 bg-white rounded shadow p-3">
+          <input className="border px-3 py-2 rounded flex-1" placeholder="Descrição"
+            value={descricao} onChange={e => setDescricao(e.target.value)} />
+          <input className="border px-3 py-2 rounded sm:w-32" placeholder="Valor"
+            inputMode="decimal" value={valor} onChange={e => setValor(e.target.value)} />
+          <input type="file" accept="image/*,application/pdf" ref={campoArquivo}
+            className="py-2" onChange={e => setArquivo(e.target.files[0] || null)} />
+          <button onClick={adicionarGasto} disabled={salvando}
+            className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700">
+            {salvando ? "Salvando..." : "➕ Adicionar gasto"}
+          </button>
+        </div>
+      )}
+
+      <div className="overflow-x-auto bg-white rounded shadow">
+        <table className="w-full text-sm">
+          <thead className="bg-red-700 text-white">
+            <tr>
+              <th className="p-2 text-left">Descrição</th>
+              <th>Valor</th>
+              <th>Comprovante</th>
+              {isAdmin && <th></th>}
+            </tr>
+          </thead>
+          <tbody>
+            {gastos.map(g => (
+              <tr key={g.id} className="border-b">
+                <td className="p-2">{g.descricao}</td>
+                <td className="text-center">{reais(Number(g.valor))}</td>
+                <td className="text-center">
+                  {g.comprovante ? (
+                    <a className="text-blue-600 underline" target="_blank" rel="noopener"
+                      href={bucket.getPublicUrl(g.comprovante).data.publicUrl}>Ver</a>
+                  ) : "Sem nota"}
+                </td>
+                {isAdmin && (
+                  <td className="text-center">
+                    <button onClick={() => removerGasto(g)} className="text-red-600">🗑️</button>
+                  </td>
+                )}
+              </tr>
+            ))}
+            {!gastos.length && (
+              <tr><td colSpan="4" className="p-4 text-center text-gray-600">Nenhum gasto registrado.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function App() {
   const [participantes, setParticipantes] = React.useState([]);
   const [novoNome, setNovoNome] = React.useState("");
   const [mesesSalvos, setMesesSalvos] = React.useState(meses.slice(1)); // padrão: fev a dez
+  const [gastos, setGastos] = React.useState([]);
+  const [tela, setTela] = React.useState(window.location.hash);
   const [editandoMeses, setEditandoMeses] = React.useState(false);
 
   const hoje = new Date();
@@ -47,7 +162,16 @@ function App() {
   React.useEffect(() => {
     carregar();
     carregarMeses();
+    carregarGastos();
+    const aoMudar = () => setTela(window.location.hash);
+    window.addEventListener("hashchange", aoMudar);
+    return () => window.removeEventListener("hashchange", aoMudar);
   }, []);
+
+  async function carregarGastos() {
+    const { data, error } = await supabase.from("gastos").select("*").order("id");
+    if (!error) setGastos(data);
+  }
 
   async function carregarMeses() {
     const { data } = await supabase.from("configuracao")
@@ -136,6 +260,10 @@ function App() {
 
   const reais = v => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
+  const totalGastos = gastos.reduce((t, g) => t + Number(g.valor), 0);
+  const totalRestante = totalGeral - totalGastos;
+  const naTelaGastos = tela === "#gastos";
+
   return (
     <div className="max-w-7xl mx-auto p-4">
 
@@ -168,6 +296,31 @@ function App() {
         </div>
       )}
 
+      <nav className="flex justify-center gap-2 mb-4">
+        {[["#", "Arrecadação", !naTelaGastos], ["#gastos", "Gastos", naTelaGastos]].map(([link, nome, ativa]) => (
+          <a key={nome} href={link}
+            className={`px-4 py-2 rounded ${ativa ? "bg-red-700 text-white" : "bg-white shadow"}`}>
+            {nome}
+          </a>
+        ))}
+      </nav>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+        {(naTelaGastos
+          ? [["Total arrecadado", totalGeral], ["Total de gastos", totalGastos], ["Total restante", totalRestante]]
+          : [["Total esperado", totalEsperado], ["Total arrecadado", totalGeral], ["Total restante", totalRestante]]
+        ).map(([nome, v]) => (
+          <div key={nome} className="bg-white rounded shadow p-4 text-center">
+            <div className="text-gray-600">{nome}</div>
+            <div className={`text-2xl font-bold ${v < 0 ? "text-red-700" : "text-green-700"}`}>{reais(v)}</div>
+          </div>
+        ))}
+      </div>
+
+      {naTelaGastos ? (
+        <Gastos gastos={gastos} recarregar={carregarGastos} reais={reais} />
+      ) : (
+      <React.Fragment>
       <p className="text-center text-gray-600 mb-4">
         👥 Participantes cadastrados: <strong>{participantes.length}</strong>
       </p>
@@ -196,17 +349,6 @@ function App() {
           )}
         </div>
       )}
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-        <div className="bg-white rounded shadow p-4 text-center">
-          <div className="text-gray-600">Total esperado</div>
-          <div className="text-2xl font-bold text-red-700">{reais(totalEsperado)}</div>
-        </div>
-        <div className="bg-white rounded shadow p-4 text-center">
-          <div className="text-gray-600">Total arrecadado</div>
-          <div className="text-2xl font-bold text-green-700">{reais(totalGeral)}</div>
-        </div>
-      </div>
 
       {isAdmin && (
         <div className="flex gap-2 mb-4">
@@ -329,6 +471,8 @@ function App() {
           </tfoot>
         </table>
       </div>
+      </React.Fragment>
+      )}
 
     </div>
   );
