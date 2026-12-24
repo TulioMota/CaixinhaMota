@@ -46,8 +46,25 @@ function Gastos({ gastos, recarregar, reais, tabela = "gastos", prestacao = fals
   const [valor, setValor] = React.useState("");
   const [arquivo, setArquivo] = React.useState(null);
   const [salvando, setSalvando] = React.useState(false);
+  const [editando, setEditando] = React.useState(null);
   const campoArquivo = React.useRef(null);
   const bucket = supabase.storage.from("comprovantes");
+
+  function limpar() {
+    setEditando(null);
+    setDescricao("");
+    setValor("");
+    setArquivo(null);
+    if (campoArquivo.current) campoArquivo.current.value = "";
+  }
+
+  function editar(g) {
+    limpar();
+    setEditando(g);
+    setDescricao(g.descricao);
+    setValor(Number(g.valor).toFixed(2).replace(".", ","));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
 
   async function adicionarGasto() {
     if (!isAdmin || salvando) return;
@@ -56,12 +73,12 @@ function Gastos({ gastos, recarregar, reais, tabela = "gastos", prestacao = fals
       alert("Informe a descrição e um valor maior que zero.");
       return;
     }
-    if (prestacao && !arquivo) {
+    if (prestacao && !arquivo && !editando?.comprovante) {
       alert("Anexe o comprovante do repasse.");
       return;
     }
     setSalvando(true);
-    let caminho = null;
+    let caminho = null; // arquivo novo, se houver
     if (arquivo) {
       caminho = Date.now() + "." + arquivo.name.split(".").pop().toLowerCase();
       const { error } = await bucket.upload(caminho, arquivo);
@@ -71,18 +88,20 @@ function Gastos({ gastos, recarregar, reais, tabela = "gastos", prestacao = fals
         return;
       }
     }
-    const { error } = await supabase.from(tabela)
-      .insert({ descricao: descricao.trim(), valor: numero, comprovante: caminho });
+    const dados = { descricao: descricao.trim(), valor: numero };
+    if (caminho) dados.comprovante = caminho;
+    const consulta = editando
+      ? supabase.from(tabela).update(dados).eq("id", editando.id)
+      : supabase.from(tabela).insert(dados);
+    const { data, error } = await consulta.select();
     setSalvando(false);
-    if (error) {
+    if (error || !data.length) {
       if (caminho) await bucket.remove([caminho]);
-      alert("Não foi possível salvar: " + error.message);
+      alert("Não foi possível salvar. " + (error ? error.message : "Confira a permissão de edição no Supabase."));
       return;
     }
-    setDescricao("");
-    setValor("");
-    setArquivo(null);
-    campoArquivo.current.value = "";
+    if (caminho && editando?.comprovante) await bucket.remove([editando.comprovante]);
+    limpar();
     recarregar();
   }
 
@@ -94,6 +113,7 @@ function Gastos({ gastos, recarregar, reais, tabela = "gastos", prestacao = fals
       return;
     }
     if (g.comprovante) await bucket.remove([g.comprovante]);
+    if (editando?.id === g.id) limpar();
     recarregar();
   }
 
@@ -109,8 +129,9 @@ function Gastos({ gastos, recarregar, reais, tabela = "gastos", prestacao = fals
             className="py-2" onChange={e => setArquivo(e.target.files[0] || null)} />
           <button onClick={adicionarGasto} disabled={salvando}
             className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700">
-            {salvando ? "Salvando..." : prestacao ? "➕ Adicionar comprovante" : "➕ Adicionar gasto"}
+            {salvando ? "Salvando..." : editando ? "💾 Salvar" : prestacao ? "➕ Adicionar comprovante" : "➕ Adicionar gasto"}
           </button>
+          {editando && <button onClick={limpar} disabled={salvando} className="px-3 py-2">Cancelar</button>}
         </div>
       )}
 
@@ -137,6 +158,7 @@ function Gastos({ gastos, recarregar, reais, tabela = "gastos", prestacao = fals
                 </td>
                 {isAdmin && (
                   <td className="text-center">
+                    <button onClick={() => editar(g)} disabled={salvando} className="mr-3" title="Editar">✏️</button>
                     <button onClick={() => removerGasto(g)} className="text-red-600">🗑️</button>
                   </td>
                 )}
@@ -155,6 +177,21 @@ function Gastos({ gastos, recarregar, reais, tabela = "gastos", prestacao = fals
 function Mural({ avisos, recarregar }) {
   const [titulo, setTitulo] = React.useState("");
   const [texto, setTexto] = React.useState("");
+  const [editando, setEditando] = React.useState(null);
+  const [aberto, setAberto] = React.useState(null);
+
+  function limpar() {
+    setEditando(null);
+    setTitulo("");
+    setTexto("");
+  }
+
+  function editar(a) {
+    setEditando(a.id);
+    setTitulo(a.titulo);
+    setTexto(a.texto);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
 
   async function publicar() {
     if (!isAdmin) return;
@@ -162,14 +199,16 @@ function Mural({ avisos, recarregar }) {
       alert("Preencha o título e o texto do aviso.");
       return;
     }
-    const { error } = await supabase.from("avisos")
-      .insert({ titulo: titulo.trim(), texto: texto.trim() });
-    if (error) {
-      alert("Não foi possível publicar: " + error.message);
+    const dados = { titulo: titulo.trim(), texto: texto.trim() };
+    const consulta = editando
+      ? supabase.from("avisos").update(dados).eq("id", editando)
+      : supabase.from("avisos").insert(dados);
+    const { data, error } = await consulta.select();
+    if (error || !data.length) {
+      alert("Não foi possível salvar. " + (error ? error.message : "Confira a permissão de edição no Supabase."));
       return;
     }
-    setTitulo("");
-    setTexto("");
+    limpar();
     recarregar();
   }
 
@@ -177,6 +216,7 @@ function Mural({ avisos, recarregar }) {
     if (!isAdmin || !confirm("Deseja apagar este aviso?")) return;
     const { error } = await supabase.from("avisos").delete().eq("id", id);
     if (error) alert("Não foi possível apagar: " + error.message);
+    else if (editando === id) limpar();
     recarregar();
   }
 
@@ -188,18 +228,27 @@ function Mural({ avisos, recarregar }) {
             value={titulo} onChange={e => setTitulo(e.target.value)} />
           <textarea className="border rounded px-3 py-2" rows="5" placeholder="Texto do aviso"
             value={texto} onChange={e => setTexto(e.target.value)} />
-          <button onClick={publicar} className="bg-green-600 text-white py-2">📌 Publicar aviso</button>
+          <button onClick={publicar} className="bg-green-600 text-white py-2">{editando ? "💾 Salvar aviso" : "📌 Publicar aviso"}</button>
+          {editando && <button onClick={limpar} className="py-1">Cancelar</button>}
         </div>
       )}
-      {avisos.map(a => (
-        <article key={a.id} className="panel p-4">
-          <div className="flex justify-between gap-2">
-            <h2 className="text-lg font-bold">{a.titulo}</h2>
-            {isAdmin && <button onClick={() => apagar(a.id)} className="text-red-600">🗑️</button>}
-          </div>
-          <p className="whitespace-pre-line mt-1">{a.texto}</p>
-        </article>
-      ))}
+      <div className="mural">
+        {avisos.map(a => (
+          <article key={a.id} className="panel aviso">
+            <h2>📌 {a.titulo}</h2>
+            <p className={aberto === a.id ? "" : "resumo"}>{a.texto}</p>
+            <div className="acoes">
+              {(a.texto.length > 120 || a.texto.split("\n").length > 4) && (
+                <button onClick={() => setAberto(aberto === a.id ? null : a.id)}>
+                  {aberto === a.id ? "Ver menos" : "Ver mais"}
+                </button>
+              )}
+              {isAdmin && <button onClick={() => editar(a)} title="Editar">✏️</button>}
+              {isAdmin && <button onClick={() => apagar(a.id)} title="Apagar">🗑️</button>}
+            </div>
+          </article>
+        ))}
+      </div>
       {!avisos.length && <p className="text-center text-gray-600">Nenhum aviso por enquanto.</p>}
     </div>
   );
