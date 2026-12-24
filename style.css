@@ -37,3 +37,10 @@ h1,.stat-value{font-family:'Bricolage Grotesque',system-ui,sans-serif;font-varia
 #root :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 #root .tabs{flex-wrap:wrap;justify-content:center}
 #root textarea{border-color:var(--line);border-radius:8px}
+#root .mural{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;align-items:start}
+#root .aviso{border-top:4px solid var(--gold);padding:14px 16px;overflow-wrap:anywhere}
+#root .aviso h2{font-weight:700;color:var(--pine);margin-bottom:6px}
+#root .aviso p{white-space:pre-line;font-size:.92rem;line-height:1.5}
+#root .aviso .resumo{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+#root .aviso .acoes{display:flex;justify-content:flex-end;gap:12px;margin-top:8px;font-size:.85rem;color:var(--pine)}
+#root .aviso .acoes button:first-child{margin-right:auto}
